@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peony</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.3/p5.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,300;1,400&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #07060a;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    canvas { display: block; touch-action: none; }
+
+    #stage { width: 100%; height: 100%; }
+
+    #intro {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+      background: #07060a;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      transition: opacity 0.9s ease;
+    }
+
+    #intro.hide { opacity: 0; pointer-events: none; }
+
+    #intro .label {
+      color: #f3eaf0;
+      font-family: 'JetBrains Mono', 'Courier New', monospace;
+      font-size: 13px;
+      letter-spacing: 6px;
+      opacity: 0.65;
+      margin-bottom: 22px;
+    }
+
+    #intro .track {
+      width: 200px;
+      height: 2px;
+      background: #1a1820;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    #intro .fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #b3305a, #f07896, #f0d0c9);
+      transition: width 0.18s;
+    }
+
+    #intro .num {
+      color: #4a4452;
+      font-family: 'JetBrains Mono', 'Courier New', monospace;
+      font-size: 10px;
+      margin-top: 12px;
+      letter-spacing: 2px;
+    }
+
+    .hint {
+      position: fixed; left: 0; right: 0; bottom: 7%;
+      padding: 0 24px;
+      text-align: center; color: #f3c9d4;
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-size: clamp(20px, 3vw, 34px); font-style: italic;
+      letter-spacing: 3px; line-height: 1.5;
+      text-shadow: 0 0 18px rgba(230, 70, 110, 0.45);
+      pointer-events: none; z-index: 5;
+      opacity: 0; transition: opacity 2.5s ease 2s;
+    }
+    body.ready .hint { opacity: 1; }
+    #intro { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <div id="stage"></div>
+  <div class="hint" id="msg"></div>
+
+  <div id="intro">
+    <div class="label">BLOOMING</div>
+    <div class="track">
+      <div class="fill" id="intro-fill"></div>
+    </div>
+    <div class="num" id="intro-num">0%</div>
+  </div>
+
+  <script>
+    // ✏️ EDIT YOUR MESSAGE HERE (or use ?text=Your message in the URL)
+    const MESSAGE = 'Happy Birthday Yasin';
+    document.getElementById('msg').textContent =
+      new URLSearchParams(location.search).get('text') || MESSAGE;
+
+    let p5Instance = null;
+
+    const introEl  = document.getElementById('intro');
+    const introBar = document.getElementById('intro-fill');
+    const introNum = document.getElementById('intro-num');
+
+    let introTimerDone = false;
+    let warmupDone     = false;
+
+    function tryReveal() {
+      if (introTimerDone && warmupDone) {
+        if (p5Instance) p5Instance.beginScene();
+        introEl.classList.add('hide');
+        setTimeout(() => document.body.classList.add('ready'), 1000);
+      }
+    }
+
+    setTimeout(() => { introTimerDone = true; tryReveal(); }, 2300);
+    setTimeout(() => document.body.classList.add('ready'), 700);
+
+    const sketch = function(p) {
+      const FB_W = 720, FB_H = 720;
+      let frame;
+
+      let blooms = [];
+      let activeIdx = 0;
+
+      let stage = 'opening', stageT = 0;
+      let openAmt = 0, openTarget = 1;
+      let pullX = 0, pullY = 0;
+      let clock = 0;
+
+      let rotPitch = -0.12, rotYaw = 0, rotRoll = 0;
+      let spinYaw = 0;
+      let targetPitch = -0.12, targetYaw = 0;
+      let yawVel = 0, pitchVel = 0;
+      let dragging = false;
+      let lastX = 0, lastY = 0;
+      let easeRot = 0;
+      let petalSpin = 0, petalSpinVel = 0;
+
+      let warming = false, warmCount = 0;
+      const WARM_NEED = 0;
+
+      let fade = 0;
+
+      const easeInOutCubic = x => x < 0.5 ? 4*x*x*x : 1 - p.pow(-2*x+2, 3) / 2;
+      const easeOutQuart   = x => 1 - p.pow(1 - x, 4);
+
+      p.setup = function() {
+        p.createCanvas(p.windowWidth, p.windowHeight);
+        p.pixelDensity(1);
+        p.frameRate(60);
+        p.noStroke();
+
+        frame = p.createGraphics(FB_W, FB_H);
+        frame.pixelDensity(1);
+
+        blooms = [
+          { c1:[200,40,85], c2:[245,120,150], c3:[130,20,50], stemC:[58,90,44], layers:15, petalsPerLayer:10, maxRadius:160, ruffleAmt:13, sepals:5 },
+          { c1:[220,55,95], c2:[255,150,170], c3:[150,25,60],  stemC:[60,92,46], layers:14, petalsPerLayer:11, maxRadius:152, ruffleAmt:15, sepals:6 },
+          { c1:[185,30,75], c2:[240,105,140], c3:[115,15,45], stemC:[52,82,42], layers:16, petalsPerLayer:9,  maxRadius:165, ruffleAmt:11, sepals:5 },
+        ];
+
+        startBloom(0);
+      };
+
+      function startBloom(idx) {
+        activeIdx  = idx;
+        openAmt    = 0;
+        openTarget = 1;
+        fade       = 0;
+        stage      = 'opening';
+        stageT     = 0;
+      }
+
+      p.beginScene = function() { warming = false; };
+
+      p.draw = function() {
+        const dt = Math.min(p.deltaTime, 34) / 1000;
+        const b  = blooms[activeIdx];
+
+        if (warming) {
+          p.background(7, 6, 10);
+          openAmt = p.min(0.5, warmCount / WARM_NEED * 0.5);
+          paintBloomToBuffer(b, openAmt, 0);
+          warmCount++;
+          const pct = p.min(100, p.floor(warmCount / WARM_NEED * 100));
+          if (introBar) introBar.style.width = pct + '%';
+          if (introNum) introNum.textContent = pct + '%';
+          if (warmCount >= WARM_NEED) {
+            warmupDone = true;
+            tryReveal();
+          }
+          return;
+        }
+
+        p.background(7, 6, 10);
+        clock += dt;
+
+        easeRot = p.min(1, easeRot + dt * 0.09);
+        const re = easeInOutCubic(easeRot);
+
+        spinYaw  += dt * 0.05 * re;
+        petalSpin += petalSpinVel;
+        petalSpinVel *= 0.90;
+
+        if (!dragging) {
+          targetYaw += yawVel * dt;
+          targetPitch += pitchVel * dt;
+          yawVel *= 0.92;
+          pitchVel *= 0.88;
+        }
+        targetPitch = p.constrain(targetPitch, -1.0, 0.86);
+        const autoPitch = 0.13 * p.sin(clock * 0.16) * re;
+        const autoRoll  = 0.10 * p.sin(clock * 0.10 + 1.5) * re;
+
+        rotPitch += (targetPitch + autoPitch - rotPitch) * 0.16;
+        rotYaw   += (targetYaw + spinYaw - rotYaw) * 0.16;
+        rotRoll  = autoRoll;
+
+        if (stage === 'opening') {
+          openAmt += (openTarget - openAmt) * 0.018;
+          stageT  += dt;
+          if (openAmt > 0.98) { openAmt = 1; stage = 'live'; stageT = 0; }
+        }
+
+        if (stage === 'live') {
+          stageT += dt;
+          if (stageT > 26) { stage = 'fading'; stageT = 0; }
+        }
+
+        if (stage === 'fading') {
+          fade   = p.min(1, fade + dt * 0.045);
+          stageT += dt;
+          if (fade > 0.95) { stage = 'pause'; stageT = 0; }
+        }
+
+        if (stage === 'pause') {
+          stageT += dt;
+          if (stageT > 0.55) startBloom((activeIdx + 1) % blooms.length);
+        }
+
+        if (stage === 'live' && dragging) {
+          pullX += ((lastX - p.width  / 2) * 0.045 - pullX) * 0.05;
+          pullY += ((lastY - p.height / 2) * 0.045 - pullY) * 0.05;
+        } else {
+          pullX *= 0.94;
+          pullY *= 0.94;
+        }
+
+        paintBloomToBuffer(b, openAmt, fade);
+
+        const sc = p.min(p.width / FB_W, p.height / FB_H) * 0.86;
+        const rW = FB_W * sc, rH = FB_H * sc;
+        const ox = (p.width  - rW) / 2 + pullX;
+        const oy = (p.height - rH) / 2 + pullY;
+        p.image(frame, ox, oy, rW, rH);
+      };
+
+      function paintBloomToBuffer(b, op, fd) {
+        frame.background(7, 6, 10);
+        frame.noStroke();
+        fd = fd || 0;
+        const stemProgress = p.constrain(op * 3, 0, 1);
+        const bloomVal     = p.constrain((op - 0.15) / 0.85, 0, 1);
+        const droop        = fd * 58;
+        const cx = FB_W / 2;
+        const cy = FB_H * 0.38 + droop;
+        paintStem(frame, b, stemProgress, fd, cx, cy);
+        paintPetals(frame, b, bloomVal, fd, cx, cy);
+      }
+
+      function paintStem(g, b, progress, fd, cx, cy) {
+        fd = fd || 0;
+        const stemLen = FB_H * 0.42;
+        const visible = easeOutQuart(progress);
+        const focal = 430;
+        for (let i = 0; i <= 56 * visible; i++) {
+          const tt    = i / 56;
+          const sw    = p.lerp(15, 8, tt);
+          const bend  = fd * 48 * (1 - tt) * p.sin((1 - tt) * p.PI);
+          const wave  = p.sin(tt * p.PI * 0.32) * 22 + p.sin(tt * p.PI * 0.85) * 8 + bend;
+          const [rx, ry, rz] = rotate3(wave, tt * stemLen, 0);
+          const ps = focal / (focal + rz);
+          let r  = p.lerp(b.stemC[0], b.stemC[0] * 0.5, tt);
+          let gc = p.lerp(b.stemC[1], b.stemC[1] * 0.5, tt);
+          let bl = p.lerp(b.stemC[2], b.stemC[2] * 0.5, tt);
+          if (fd > 0) {
+            r  = p.lerp(r,  r  * 0.4 + 30, fd * 0.5);
+            gc = p.lerp(gc, gc * 0.3 + 15, fd * 0.5);
+            bl = p.lerp(bl, bl * 0.25 + 8, fd * 0.5);
+          }
+          g.fill(r, gc, bl);
+          g.ellipse(cx + rx * ps, cy + ry * ps, sw * ps, 5 * ps);
+          g.fill(r * 1.4, gc * 1.4, bl * 1.3, 50);
+          g.ellipse(cx + (rx - 2) * ps, cy + ry * ps, sw * 0.25 * ps, 3 * ps);
+        }
+        if (progress > 0.3) {
+          const lp = p.constrain((progress - 0.3) / 0.4, 0, 1);
+          paintLeaf(g, cx, cy, stemLen, 0.22, -1, 48 * lp, b.stemC);
+        }
+        if (progress > 0.5) {
+          const lp = p.constrain((progress - 0.5) / 0.4, 0, 1);
+          paintLeaf(g, cx, cy, stemLen, 0.50, 1, 42 * lp, b.stemC);
+        }
+        if (progress > 0.7) {
+          const lp = p.constrain((progress - 0.7) / 0.3, 0, 1);
+          paintLeaf(g, cx, cy, stemLen, 0.35, -1, 35 * lp, b.stemC);
+        }
+      }
+
+      function paintLeaf(g, cx, cy, stemLen, tt, side, sz, sc) {
+        if (sz < 2) return;
+        const focal = 430;
+        const stemX = p.sin(tt * p.PI * 0.32) * 22 + p.sin(tt * p.PI * 0.85) * 8;
+        const [rx, ry, rz] = rotate3(stemX, tt * stemLen, 0);
+        const ps = focal / (focal + rz);
+        g.push(); g.translate(cx + rx * ps, cy + ry * ps); g.rotate(side * 0.65 + rotYaw * 0.25);
+        sz *= ps;
+        g.fill(sc[0]*0.85, sc[1]*1.15, sc[2]*0.75);
+        g.beginShape();
+        g.vertex(0, 0);
+        g.bezierVertex(sz*0.35*side, -sz*0.38, sz*0.85*side, -sz*0.22, sz*1.35*side, 0);
+        g.bezierVertex(sz*0.85*side,  sz*0.22,  sz*0.35*side, sz*0.38, 0, 0);
+        g.endShape(p.CLOSE);
+        g.fill(sc[0]*1.1, sc[1]*1.4, sc[2]*1.0, 60);
+        g.beginShape();
+        g.vertex(sz*0.1*side, 0);
+        g.bezierVertex(sz*0.4*side, -sz*0.15, sz*0.7*side, -sz*0.08, sz*1.0*side, 0);
+        g.bezierVertex(sz*0.7*side,  sz*0.08,  sz*0.4*side, sz*0.15,  sz*0.1*side, 0);
+        g.endShape(p.CLOSE);
+        g.stroke(sc[0]*1.3, sc[1]*1.5, sc[2]*1.2, 70);
+        g.strokeWeight(0.8);
+        g.line(0, 0, sz*1.15*side, 0);
+        for (let i = 1; i <= 3; i++) {
+          const vx = sz * 0.3 * i * side;
+          g.line(vx, 0, vx + sz*0.2*side, -sz*0.12);
+          g.line(vx, 0, vx + sz*0.2*side,  sz*0.12);
+        }
+        g.noStroke(); g.pop();
+      }
+
+      function rotate3(x, y, z) {
+        const cY = p.cos(rotYaw),   sY = p.sin(rotYaw);
+        const rx  = x*cY + z*sY;
+        const rz  = -x*sY + z*cY;
+        const cX  = p.cos(rotPitch), sX = p.sin(rotPitch);
+        const ry  = y*cX - rz*sX;
+        const rz2 = y*sX + rz*cX;
+        const cZ  = p.cos(rotRoll),  sZ = p.sin(rotRoll);
+        const fx  = rx*cZ - ry*sZ;
+        const fy  = rx*sZ + ry*cZ;
+        return [fx, fy, rz2];
+      }
+
+      function paintPetals(g, b, op, fd, cx, cy) {
+        fd = fd || 0;
+        const focal    = 430;
+        const tilt = fd * 0.18;
+        const cosW = p.cos(tilt), sinW = p.sin(tilt);
+        const items = [];
+
+        if (b.sepals && op < 0.7) {
+          const ns      = b.sepals;
+          const openAng = easeInOutCubic(op) * p.HALF_PI * 0.9;
+          let sepalA = p.map(p.constrain(op, 0, 0.7), 0, 0.7, 255, 0);
+          if (fd) sepalA *= (1 - fd);
+          if (sepalA > 5) {
+            for (let i = 0; i < ns; i++) {
+              const a    = (p.TWO_PI / ns) * i;
+              const sTilt = p.HALF_PI * 0.35 - openAng;
+              const dist = 50;
+              const ct = p.cos(sTilt), st = p.sin(sTilt);
+              const x3 = p.cos(a)*dist*ct, z3 = p.sin(a)*dist*ct, y3 = -st*dist;
+              const [rx, ry, rz] = rotate3(x3, y3, z3);
+              const ps    = focal / (focal + rz);
+              const sepA  = p.atan2(ry, rx);
+              const fv    = p.max(focal / (focal + p.abs(rz)), 0.15);
+              items.push({ rz, kind:'s', sx:rx*ps, sy:ry*ps, sa:sepA,
+                sLen:80*ps, sW:25*ps*fv, sAlpha:sepalA, sc:b.stemC });
+            }
+          }
+        }
+
+        const [,,coreNz] = rotate3(0, -1, 0);
+        const coreFacing = coreNz < -0.12 ? 0 : coreNz < 0.02 ? p.map(coreNz, -0.12, 0.02, 0, 1) : 1;
+        const coreA = p.constrain((op - 0.45) / 0.3, 0, 1) * (1 - fd) * coreFacing;
+        if (coreA > 0) items.push({ rz:0, kind:'c', sx:0, sy:0, sa:0, alpha:coreA });
+
+        for (let layer = b.layers; layer >= 0; layer--) {
+          const lr      = layer / b.layers;
+          const delay   = (1 - lr) * 0.35;
+          const lOp     = p.constrain((op - delay) / (1 - delay), 0, 1);
+          const eOp     = easeInOutCubic(lOp);
+          if (eOp < 0.01) continue;
+          const lFall = p.constrain((fd * 1.4 - (1 - lr) * 0.4) / 0.6, 0, 1);
+          if (lFall > 0.9) continue;
+          const inner = (1 - lr);
+          const np    = b.petalsPerLayer + p.floor(layer * 1.5) + p.floor(inner * 5);
+          const baseR = p.lerp(10, b.maxRadius, lr);
+          let tiltA   = p.lerp(p.PI * 0.42, p.PI * 0.04, eOp) + lFall * p.PI * 0.22;
+          tiltA -= inner * 0.15 * eOp;
+          const cosT = p.cos(tiltA), sinT = p.sin(tiltA);
+
+          for (let i = 0; i < np; i++) {
+            const hash = ((i * 73 + layer * 137) & 0xFF) / 255;
+            if (fd > 0.1 && hash < (fd - 0.1) * 1.3) continue;
+            let angle = (p.TWO_PI / np) * i + layer * 0.42 + p.sin(layer * 2.1) * 0.12;
+            angle += hash * 0.15;
+            angle += petalSpin * (0.25 + lr * 1.1);
+            const drp    = lFall * 0.5 * (0.4 + lr * 0.6);
+            const shrink = 1 - lFall * 0.35;
+            const dist   = baseR * eOp * (0.35 + lr * 0.25);
+            let x3 = p.cos(angle)*dist*cosT, z3 = p.sin(angle)*dist*cosT, y3 = -sinT*dist + drp*28;
+            if (tilt > 0.001) {
+              const ny = y3*cosW - x3*sinW*0.3;
+              x3 = x3 + y3*sinW*0.3; y3 = ny;
+            }
+            const [rx, ry, rz] = rotate3(x3, y3, z3);
+            const ps = focal / (focal + rz);
+            const sx = rx * ps, sy = ry * ps;
+            const va = p.atan2(ry, rx);
+            const df = focal / (focal + p.abs(rz));
+            const fv = p.max(df, 0.12);
+            const nx3 = p.cos(angle)*cosT, ny3 = -sinT, nz3 = p.sin(angle)*cosT;
+            const [,,lnz] = rotate3(nx3, ny3, nz3);
+            const dot = p.constrain(-lnz, -1, 1);
+            const lm  = p.map(dot, -1, 1, 0.32, 1.25);
+            const cup = (1 - lr) * (1 - eOp * 0.5) * 0.35;
+            const pl  = baseR * (0.2 + 0.8*eOp) * (1.15 + inner*0.3) * shrink * ps;
+            let pw    = baseR * (0.15 + 0.85*eOp) * 0.55 * shrink * ps * fv;
+            pw *= (1 + cup);
+            const rPhase = i*1.7 + layer*0.9;
+            const rAmt   = b.ruffleAmt * eOp * (1 + lFall*2 + inner*0.5) * ps;
+            const la     = p.sin(angle + layer*0.5);
+            const dM     = p.map(layer, 0, b.layers, 0.35, 1.0);
+            const bB     = 0.4 + 0.6*eOp;
+            const cm     = p.map(la, -1, 1, 0.45, 1.2) * dM * bB * lm;
+            let r  = p.constrain(p.lerp(b.c1[0], b.c2[0], lr) * cm, 0, 255);
+            let gr = p.constrain(p.lerp(b.c1[1], b.c2[1], lr) * cm, 0, 255);
+            let bb = p.constrain(p.lerp(b.c1[2], b.c2[2], lr) * cm, 0, 255);
+            if (fd > 0) {
+              const wf = p.min(1, lFall * 1.3);
+              r  = p.lerp(r,  r  * 0.5 + 55, wf);
+              gr = p.lerp(gr, gr * 0.28 + 22, wf);
+              bb = p.lerp(bb, bb * 0.12 + 6,  wf);
+            }
+            items.push({ rz, kind:'p', sx, sy, sa:va, pl, pw, rPhase, rAmt, r, gr, b:bb, cup });
+          }
+        }
+
+        items.sort((a, c) => a.rz - c.rz);
+
+        for (const it of items) {
+          if (it.kind === 'c') {
+            g.push(); g.translate(cx, cy);
+            const [cnx, cny, cnz] = rotate3(0, -1, 0);
+            const cps = focal / (focal + cnz*15);
+            const csx = cnx*15*cps, csy = cny*15*cps;
+            for (let r = 28; r > 0; r -= 3) {
+              const ratio = r / 28;
+              g.fill(
+                p.lerp(b.c3[0]*0.1, b.c3[0]*0.7, ratio) * (it.alpha||1),
+                p.lerp(b.c3[1]*0.1, b.c3[1]*0.7, ratio) * (it.alpha||1),
+                p.lerp(b.c3[2]*0.1, b.c3[2]*0.7, ratio) * (it.alpha||1)
+              );
+              g.ellipse(csx, csy, r*2.2*cps, r*2.2*cps);
+            }
+            if (op > 0.65) {
+              const sa2 = p.constrain((op - 0.65) / 0.25, 0, 1) * (1 - fd);
+              for (let i = 0; i < 22; i++) {
+                const a   = (p.TWO_PI / 22) * i;
+                const d   = 6 + (i % 5) * 3;
+                const stX = p.cos(a)*d*sa2, stZ = p.sin(a)*d*sa2, stY = -3;
+                const [srx, sry, srz] = rotate3(stX, stY, stZ);
+                const stP = focal / (focal + srz);
+                g.fill(b.c2[0]*0.7, b.c2[1]*0.5, b.c2[2]*0.3, 140*sa2);
+                g.ellipse(srx*stP, sry*stP, 2.5*stP, 2.5*stP);
+              }
+            }
+            g.pop();
+
+          } else if (it.kind === 's') {
+            if (!it.sW || it.sW < 1) continue;
+            g.push(); g.translate(cx + it.sx, cy + it.sy); g.rotate(it.sa);
+            g.fill(it.sc[0]*0.7, it.sc[1]*1.0, it.sc[2]*0.6, it.sAlpha);
+            g.beginShape();
+            g.vertex(0, 0);
+            g.bezierVertex(it.sLen*0.3, -it.sW*0.6, it.sLen*0.7, -it.sW*0.4, it.sLen, 0);
+            g.bezierVertex(it.sLen*0.7,  it.sW*0.4,  it.sLen*0.3,  it.sW*0.6, 0, 0);
+            g.endShape(p.CLOSE);
+            g.pop();
+
+          } else {
+            if (!it.pw || it.pw < 0.5) continue;
+            g.push(); g.translate(cx + it.sx, cy + it.sy); g.rotate(it.sa);
+            g.fill(it.r, it.gr, it.b);
+            g.beginShape();
+            for (let tt = 0; tt <= 1; tt += 0.12) {
+              const px  = tt * it.pl;
+              const bW  = p.sin(tt * p.PI) * it.pw;
+              const cup = p.sin(tt * p.PI) * (it.cup||0) * it.pw * 0.6;
+              const ruf = p.sin(tt*8 + it.rPhase) * it.rAmt * tt;
+              g.vertex(px, bW + ruf + cup);
+            }
+            for (let tt = 1; tt >= 0; tt -= 0.12) {
+              const px  = tt * it.pl;
+              const bW  = p.sin(tt * p.PI) * it.pw;
+              const cup = p.sin(tt * p.PI) * (it.cup||0) * it.pw * 0.4;
+              const ruf = p.sin(tt*8 + it.rPhase + p.PI) * it.rAmt * tt;
+              g.vertex(px, -bW + ruf - cup);
+            }
+            g.endShape(p.CLOSE);
+            g.pop();
+          }
+        }
+      }
+
+      p.mouseWheel = function(e) {
+        petalSpinVel += e.delta * 0.0007;
+        return false;
+      };
+
+      function startDrag(x, y) {
+        dragging = true;
+        lastX = x;
+        lastY = y;
+        yawVel = 0;
+        pitchVel = 0;
+      }
+
+      function dragTo(x, y) {
+        if (!dragging) return;
+        const dx = x - lastX;
+        const dy = y - lastY;
+        targetYaw += dx * 0.012;
+        targetPitch += dy * 0.010;
+        yawVel = dx * 0.32;
+        pitchVel = dy * 0.26;
+        lastX = x;
+        lastY = y;
+      }
+
+      function stopDrag() {
+        dragging = false;
+      }
+
+      p.mousePressed = function() {
+        startDrag(p.mouseX, p.mouseY);
+      };
+
+      p.mouseDragged = function() {
+        dragTo(p.mouseX, p.mouseY);
+        return false;
+      };
+
+      p.mouseReleased = stopDrag;
+
+      p.touchStarted = function() {
+        if (p.touches.length) startDrag(p.touches[0].x, p.touches[0].y);
+        return false;
+      };
+
+      p.touchMoved = function() {
+        if (p.touches.length) dragTo(p.touches[0].x, p.touches[0].y);
+        return false;
+      };
+
+      p.touchEnded = stopDrag;
+
+      p.keyPressed = function() {
+        if (p.key === 'f' || p.key === 'F') { const fs = p.fullscreen(); p.fullscreen(!fs); }
+      };
+
+      p.windowResized = function() {
+        p.resizeCanvas(p.windowWidth, p.windowHeight);
+      };
+    };
+
+    p5Instance = new p5(sketch, document.getElementById('stage'));
+  </script>
+</body>
+</html>
